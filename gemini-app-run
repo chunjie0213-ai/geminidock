@@ -1818,7 +1818,12 @@ def cmd_check(_args) -> int:
         connected = data.get("connected_folders") or []
         print(f"  已连接目录数: {len(connected)}")
         if data.get("screen_locked"):
-            print("  屏幕状态: 已锁屏（锁屏状态下 WindowServer 不暴露主窗口，派发将返回退出码 11）")
+            if data.get("password_required") is False:
+                rem = data.get("grace_remaining_sec")
+                rem_note = f"，剩余约 {rem}s" if isinstance(rem, int) else ""
+                print(f"  屏幕状态: 免密屏保/熄屏宽限期（派发前将尝试安全唤醒解除护盾{rem_note}）")
+            else:
+                print("  屏幕状态: 已锁屏（锁屏状态下 WindowServer 不暴露主窗口，派发将返回退出码 11）")
         elif data.get("display_asleep"):
             print("  屏幕状态: 显示器息屏（派发前将尝试自动唤醒）")
         rec = data.get("recommended_roots") or {}

@@ -1368,6 +1368,8 @@ function run(argv) {
         self.assertIn("dismissRenameDialogIfPresent", code_only, "ax_helper.swift 需在重命名失败时关闭残留弹窗")
         self.assertIn("func findStopButton(", code_only, "ax_helper.swift 需提供内容区限定版 findStopButton")
         self.assertIn("func findSendButton(", code_only, "ax_helper.swift 需提供内容区限定版 findSendButton")
+        self.assertIn("func isPasswordRequired(", code_only, "ax_helper.swift 需区分真密码锁屏与免密宽限期")
+        self.assertIn("func wakeDisplayAndDismissGraceLockIfSafe(", code_only, "ax_helper.swift 需提供免密宽限期安全唤醒")
 
         # 校验顶层常量旁带 依据: / 实测: / 未验证: 标注
         const_lines = [
@@ -3787,8 +3789,65 @@ function run(argv) {
                 rc2 = mod.cmd_check(None)
             self.assertEqual(rc2, 0)
             self.assertIn("显示器息屏", buf2.getvalue())
+
+            mod.run_helper_json = lambda _args: (0, {
+                "ok": True,
+                "message": "免密宽限期提示",
+                "gemini_running": True,
+                "connected_folders": [],
+                "screen_locked": True,
+                "display_asleep": False,
+                "password_required": False,
+                "grace_remaining_sec": 120,
+            })
+            buf3 = io.StringIO()
+            with redirect_stdout(buf3):
+                rc3 = mod.cmd_check(None)
+            self.assertEqual(rc3, 0)
+            self.assertIn("免密屏保/熄屏宽限期", buf3.getvalue())
+            self.assertIn("120s", buf3.getvalue())
         finally:
             mod.run_helper_json = orig
+
+    def test_setup_agent_handles_empty_and_invalid_mcp_json(self):
+        """setup-agent.sh 遇到空的 Antigravity/Cursor MCP 配置文件应视为空对象，遇损坏 JSON 应保留备份并明确报错。"""
+        setup_script = WORK_DIR / "scripts" / "setup-agent.sh"
+        with tempfile.TemporaryDirectory(prefix="gapp-setup-json-") as td:
+            fake_home = Path(td)
+            agy_cfg = fake_home / ".gemini" / "config" / "mcp_config.json"
+            cur_cfg = fake_home / ".cursor" / "mcp.json"
+            agy_cfg.parent.mkdir(parents=True, exist_ok=True)
+            cur_cfg.parent.mkdir(parents=True, exist_ok=True)
+            agy_cfg.write_text("", encoding="utf-8")
+            cur_cfg.write_text("   \n", encoding="utf-8")
+            env = os.environ.copy()
+            env["HOME"] = str(fake_home)
+
+            p_agy = subprocess.run(
+                ["bash", str(setup_script), "--agent", "antigravity"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(p_agy.returncode, 0, (p_agy.stdout, p_agy.stderr))
+            d_agy = json.loads(agy_cfg.read_text(encoding="utf-8"))
+            self.assertIn("gemini-app", d_agy.get("mcpServers", {}))
+
+            p_cur = subprocess.run(
+                ["bash", str(setup_script), "--agent", "cursor"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(p_cur.returncode, 0, (p_cur.stdout, p_cur.stderr))
+            d_cur = json.loads(cur_cfg.read_text(encoding="utf-8"))
+            self.assertIn("gemini-app", d_cur.get("mcpServers", {}))
+
+            # 损坏的非空 JSON 应失败并保留 .json.bak
+            agy_cfg.write_text("{broken json", encoding="utf-8")
+            p_bad = subprocess.run(
+                ["bash", str(setup_script), "--agent", "antigravity"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(p_bad.returncode, 0, (p_bad.stdout, p_bad.stderr))
+            self.assertIn("原文件已备份", p_bad.stderr + p_bad.stdout)
+            self.assertTrue(agy_cfg.with_suffix(".json.bak").is_file())
 
     def test_install_sh_inplace_dry_run_skips_self_copy(self):
         """在安装目录原地运行 install.sh 时应识别同目录并跳过覆盖/删除子目录。"""

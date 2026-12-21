@@ -574,28 +574,30 @@ func getKeybagLockState() -> Int32? {
     return fn(nil)
 }
 
-/// 查询系统是否正在显示锁屏密码界面（Darwin notify 状态非 0 视为正在显示）。
-func isScreenLockUIShowing() -> Bool {
+/// 查询系统是否正在显示锁屏密码界面（Darwin notify 状态非 0 视为正在显示；符号缺失或查询失败返回 nil，调用方按 fail-safe 处理）。
+func isScreenLockUIShowing() -> Bool? {
     guard let registerCheck = LockStateBridge.notifyRegisterCheck,
           let getState = LockStateBridge.notifyGetState,
           let cancel = LockStateBridge.notifyCancel else {
-        return false
+        return nil
     }
     var token: Int32 = 0
     let regStatus = "com.apple.sessionagent.screenLockUIIsShowing".withCString { cName in
         registerCheck(cName, &token)
     }
-    guard regStatus == 0 else { return false }
+    guard regStatus == 0 else { return nil }
     defer { _ = cancel(token) }
     var state: UInt64 = 0
-    guard getState(token, &state) == 0 else { return false }
+    guard getState(token, &state) == 0 else { return nil }
     return state != 0
 }
 
 /// 严格 fail-safe 判定是否需要密码解锁：未知/缺失/负值/宽限期已到期或余量 <=5s 一律按需要密码处理，宁可不唤醒也不误亮屏。
 func isPasswordRequired() -> Bool {
     if !isScreenLocked() { return false }
-    if isScreenLockUIShowing() { return true }
+    guard let lockUIShowing = isScreenLockUIShowing(), !lockUIShowing else {
+        return true
+    }
     guard let state = getKeybagLockState(), state == 0 || state == 2 || state == 3 else {
         return true
     }
@@ -667,7 +669,9 @@ func mainWindowUnavailableError(_ fallback: String) -> String {
         let keybagState = getKeybagLockState()
         let stateText = keybagState.map { String($0) } ?? "nil"
         let detail: String = {
-            if isScreenLockUIShowing() { return "锁屏密码界面已显示" }
+            let lockUI = isScreenLockUIShowing()
+            if lockUI == true { return "锁屏密码界面已显示" }
+            if lockUI == nil { return "无法读取锁屏界面状态" }
             guard let state = keybagState, state == 0 || state == 2 || state == 3 else {
                 return "Keybag 处于需密码状态"
             }
